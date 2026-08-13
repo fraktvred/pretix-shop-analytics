@@ -18,7 +18,8 @@ class PluginApp(PluginConfig):
         visible = True
         version = __version__
         category = 'CUSTOMIZATION'
-        compatibility = 'pretix>=4.0.0'
+        # 2026.7.0 is the first release with add_to_response_csp_via_request().
+        compatibility = 'pretix>=2026.7.0'
         level = PLUGIN_LEVEL_ORGANIZER
 
     def ready(self):

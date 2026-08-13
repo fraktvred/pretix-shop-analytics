@@ -7,6 +7,9 @@ def make_request(organizer=None):
         request.organizer = organizer
     else:
         del request.organizer
+    # pretix's SecurityMiddleware.process_request seeds this on every request;
+    # add_to_response_csp_via_request() merges into it.
+    request._csp_to_merge = {}
     return request
 
 
@@ -42,7 +45,8 @@ def test_inject_head_enabled_emits_three_scripts(configured_organizer):
     assert 'https://analytics.example.com/script.js' in result
     assert 'data-website-id="site-123"' in result
     assert '/shop-analytics/dispatcher.js' in result
-    assert '/shop-analytics/bootstrap.js' in result
+    # bootstrap.js comes from staticfiles, not from a plugin view
+    assert 'pretix_shop_analytics/bootstrap.js' in result
     assert 'data-performance' not in result
 
 
@@ -53,11 +57,31 @@ def test_inject_head_performance_enabled_sets_attribute(configured_organizer):
     assert 'data-performance="true"' in result
 
 
-# --- inject_footer -----------------------------------------------------------
+def test_inject_head_whitelists_analytics_origin_in_csp(configured_organizer):
+    """The CSP must be extended from the request, not from `process_response`:
+    the latter is an EventPluginSignal and never fires on organizer-level pages."""
+    from pretix_shop_analytics.signals import inject_head
+    request = make_request(configured_organizer)
+    inject_head(sender=None, request=request)
+    assert request._csp_to_merge == {
+        'script-src': ['https://analytics.example.com'],
+        'connect-src': ['https://analytics.example.com'],
+    }
 
-def test_inject_footer_is_noop(configured_organizer):
-    from pretix_shop_analytics.signals import inject_footer
-    assert inject_footer(sender=None, request=make_request(configured_organizer)) == ''
+
+def test_inject_head_disabled_does_not_touch_csp(organizer):
+    from pretix_shop_analytics.signals import inject_head
+    request = make_request(organizer)
+    inject_head(sender=None, request=request)
+    assert request._csp_to_merge == {}
+
+
+def test_inject_head_unconfigured_does_not_touch_csp(organizer):
+    from pretix_shop_analytics.signals import inject_head
+    organizer.settings.set('shop_analytics_enabled', True)
+    request = make_request(organizer)
+    inject_head(sender=None, request=request)
+    assert request._csp_to_merge == {}
 
 
 # --- inject_order_placed -----------------------------------------------------
@@ -78,8 +102,9 @@ def test_inject_order_placed_enabled_emits_json_payload(configured_organizer, or
     assert 'id="pretix-shop-analytics-order"' in result
     m = re.search(r'>(.*?)</script>', result, re.S)
     assert m, result
-    # HTML-escaped JSON: unescape the quotes before parsing.
-    payload = json.loads(m.group(1).replace('&quot;', '"').replace('&#x27;', "'"))
+    # `<script>` is a raw text element, so the body must be parseable as-is —
+    # HTML-escaping it would make JSON.parse throw in the browser.
+    payload = json.loads(m.group(1))
     assert payload == {
         'key': 'pretix_shop_analytics_op_ABC12',
         'total': 42.0,

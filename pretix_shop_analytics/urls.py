@@ -1,6 +1,6 @@
 from django.urls import re_path
 
-from .views import BootstrapJSView, DispatcherJSView, ShopAnalyticsSettingsView
+from .views import DispatcherJSView, ShopAnalyticsSettingsView
 
 urlpatterns = [
     re_path(
@@ -12,10 +12,5 @@ urlpatterns = [
         r'^(?P<organizer>[^/]+)/shop-analytics/dispatcher\.js$',
         DispatcherJSView.as_view(),
         name='dispatcher',
-    ),
-    re_path(
-        r'^(?P<organizer>[^/]+)/shop-analytics/bootstrap\.js$',
-        BootstrapJSView.as_view(),
-        name='bootstrap',
     ),
 ]

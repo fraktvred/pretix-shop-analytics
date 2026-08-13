@@ -72,17 +72,3 @@ def test_dispatcher_uses_default_when_body_unset(client, configured_organizer):
     response = client.get(url)
     assert response.status_code == 200
     assert b'umami.track' in response.content
-
-
-def test_bootstrap_404_when_disabled(client, organizer):
-    url = reverse('plugins:pretix_shop_analytics:bootstrap', kwargs={'organizer': organizer.slug})
-    assert client.get(url).status_code == 404
-
-
-def test_bootstrap_returns_js_when_enabled(client, configured_organizer):
-    url = reverse('plugins:pretix_shop_analytics:bootstrap', kwargs={'organizer': configured_organizer.slug})
-    response = client.get(url)
-    assert response.status_code == 200
-    assert 'javascript' in response['Content-Type']
-    assert b'shopAnalytics' in response.content
-    assert b'umami' in response.content

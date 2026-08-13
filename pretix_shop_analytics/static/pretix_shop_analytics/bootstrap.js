@@ -101,6 +101,11 @@
             cb();
         } else if (tries > 0) {
             setTimeout(function () { whenUmamiReady(cb, tries - 1); }, 100);
+        } else {
+            // Stop waiting: the configured dispatcher may not target umami at
+            // all, in which case window.umami never appears. Let it through and
+            // let the dispatcher decide.
+            cb();
         }
     }
 
@@ -188,9 +193,16 @@
     function init() {
         var uid = resolveUid();
         identify(uid);
-        pageview();
         wireCart();
-        fireOrderPlaced();
+        // The umami script is deferred and sits *after* this file in the
+        // document, so it has not executed yet: anything dispatched right here
+        // would reach a dispatcher whose `window.umami` is still undefined and
+        // be dropped on the floor. Wait for it, like identify() does. Listeners
+        // wired above are safe — they only fire on user interaction.
+        whenUmamiReady(function () {
+            pageview();
+            fireOrderPlaced();
+        });
     }
 
     if (document.readyState === 'loading') {

@@ -23,12 +23,18 @@ pretix ticket shop:
 | `shop_pageview` | browser | yes (via `umami.identify`) | path |
 | `add_to_cart` | browser | yes | — |
 | `remove_from_cart` | browser | yes | — |
-| `checkout_started` | browser | yes | step |
+| `cart_cleared` | browser | yes | — |
+| `checkout_started` | browser | yes | path |
 | `order_placed` | browser (confirmation page) | yes | total, currency |
 | `order_paid` | server (Celery) | no | total, currency |
 | `order_canceled` | server (Celery) | no | total, currency |
 
 ## Installation (dev)
+
+Requires **pretix ≥ 2026.7.0** — the plugin whitelists the analytics origin in
+pretix's CSP via `add_to_response_csp_via_request()`, which older releases don't
+have. On those, presale pages without an event context (shop index, customer
+account) would load the analytics script only to have the browser block it.
 
 ```bash
 pip install -e .
@@ -39,7 +45,8 @@ and configure script URL, site id and the server endpoint.
 
 ## Brittle surface
 
-The browser-side cart/remove listeners depend on pretix's stock cart markup
-selectors (`form[action*="cart/add"]`, `button[name="remove"]`). If pretix
-ships a major frontend rewrite these need to be updated. They are isolated in
-`static/pretix_shop_analytics/bootstrap.js`.
+The browser-side listeners match on the endpoints pretix's stock cart and
+checkout forms POST to (`form[action*="/cart/add"]`, `form[action$="/cart/remove"]`,
+`form[action$="/cart/clear"]`, `form[action$="/checkout/start"]`). If pretix ships
+a major frontend rewrite these need to be updated. They are isolated in the
+`SELECTORS` block of `static/pretix_shop_analytics/bootstrap.js`.

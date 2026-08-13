@@ -1,24 +1,20 @@
-import hashlib
-import json
 from decimal import Decimal
 from urllib.parse import urlparse
 
 from django.dispatch import receiver
+from django.templatetags.static import static
 from django.urls import reverse
-from django.utils.html import escape
+from django.utils.html import escape, json_script
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 
+from pretix.base.middleware import add_to_response_csp_via_request
 from pretix.base.signals import order_canceled, order_paid
 from pretix.control.signals import nav_organizer
-from pretix.presale.signals import (
-    global_html_footer,
-    global_html_head,
-    order_info_top,
-    process_response,
-)
+from pretix.presale.signals import global_html_head, order_info_top
 
 from .tasks import send_analytics_event
+from .utils import short_hash
 
 
 def _settings(organizer):
@@ -28,8 +24,9 @@ def _settings(organizer):
     return s
 
 
-def _hash(s: str) -> str:
-    return hashlib.md5((s or '').encode()).hexdigest()[:8]
+def _analytics_origin(script_url: str) -> str:
+    parsed = urlparse(script_url)
+    return f'{parsed.scheme}://{parsed.netloc}'
 
 
 # --- Browser injection -------------------------------------------------------
@@ -45,52 +42,41 @@ def inject_head(sender, request=None, **kwargs):
     site_id = s.get('shop_analytics_site_id') or ''
     if not script_url or not site_id:
         return ''
+    # Whitelist the analytics origin here rather than from `process_response`:
+    # that signal is an EventPluginSignal and never fires on organizer-level
+    # pages (shop index, customer account), which would leave the scripts below
+    # injected but CSP-blocked. `connect-src` covers umami's POST to
+    # {origin}/api/send.
+    origin = _analytics_origin(script_url)
+    add_to_response_csp_via_request(request, {
+        'script-src': [origin],
+        'connect-src': [origin],
+    })
     dispatcher_url = reverse(
         'plugins:pretix_shop_analytics:dispatcher',
         kwargs={'organizer': request.organizer.slug},
     )
-    bootstrap_url = reverse(
-        'plugins:pretix_shop_analytics:bootstrap',
-        kwargs={'organizer': request.organizer.slug},
-    )
+    # Plain staticfiles: pretix content-hashes the filename when collecting
+    # static, so an upgrade busts the browser cache on its own.
+    bootstrap_url = static('pretix_shop_analytics/bootstrap.js')
     body = s.get('shop_analytics_dispatcher_body') or ''
-    # Hash the bootstrap.js bytes so a plugin upgrade busts the browser cache.
-    bootstrap_hash = _bootstrap_hash()
     performance_attr = ' data-performance="true"' if s.get('shop_analytics_performance_enabled') else ''
-    # bootstrap.js is loaded *before* the umami script so that
-    # `window.pretixShopAnalyticsBeforeSend` (referenced via data-before-send)
-    # is defined before umami's autotracked first pageview fires. Both use
-    # `defer` (no `async`) so the browser preserves document order.
+    # Order matters, and the three tags are not loaded the same way:
+    #   * bootstrap.js and the umami script are both `defer` (never `async`), so
+    #     they execute in document order — bootstrap first, which is what gets
+    #     `window.pretixShopAnalyticsBeforeSend` (referenced via
+    #     data-before-send) defined before umami's autotracked first pageview.
+    #   * dispatcher.js is deliberately *not* deferred: it must define
+    #     `window.shopAnalytics.track` before the deferred scripts run, since a
+    #     parser-blocking script executes ahead of every deferred one.
+    # Because umami executes after bootstrap.js, bootstrap.js waits for
+    # `window.umami` before emitting its own init-time events.
     return mark_safe(
-        f'<script defer src="{bootstrap_url}?v={bootstrap_hash}"></script>'
-        f'<script src="{dispatcher_url}?v={_hash(body)}"></script>'
+        f'<script defer src="{bootstrap_url}"></script>'
+        f'<script src="{dispatcher_url}?v={short_hash(body)}"></script>'
         f'<script defer src="{escape(script_url)}" data-website-id="{escape(site_id)}"'
         f' data-before-send="pretixShopAnalyticsBeforeSend"{performance_attr}></script>'
     )
-
-
-_bootstrap_hash_cache = None
-
-
-def _bootstrap_hash() -> str:
-    """Hash of the bundled bootstrap.js. Cached at import time."""
-    global _bootstrap_hash_cache
-    if _bootstrap_hash_cache is None:
-        from django.contrib.staticfiles import finders
-        path = finders.find('pretix_shop_analytics/bootstrap.js')
-        if path:
-            with open(path, 'rb') as f:
-                _bootstrap_hash_cache = hashlib.md5(f.read()).hexdigest()[:8]
-        else:
-            _bootstrap_hash_cache = 'dev'
-    return _bootstrap_hash_cache
-
-
-@receiver(global_html_footer, dispatch_uid='pretix_shop_analytics_footer')
-def inject_footer(sender, request=None, **kwargs):
-    # All wiring lives in bootstrap.js (loaded from head). Footer hook is a no-op
-    # placeholder so future ad-hoc per-page snippets have a place to live.
-    return ''
 
 
 @receiver(order_info_top, dispatch_uid='pretix_shop_analytics_order_info_top')
@@ -103,6 +89,11 @@ def inject_order_placed(sender, order, request=None, **kwargs):
     the *first* visit in a given browser session), and calls
     `shopAnalytics.track('order_placed', ...)`. The order code is used purely
     as a sessionStorage dedup key and never leaves the browser.
+
+    Django's `json_script` does the encoding: `<script>` is a raw text element,
+    so HTML-escaping the JSON would leave the browser with literal `&quot;` and
+    make `JSON.parse` throw. `json_script` escapes `<`, `>` and `&` as JSON
+    `\\u00XX` sequences instead, which parse fine and cannot close the element.
     """
     if not request or not _settings(order.event.organizer):
         return ''
@@ -114,11 +105,7 @@ def inject_order_placed(sender, order, request=None, **kwargs):
         'total': total,
         'currency': order.event.currency,
     }
-    return mark_safe(
-        '<script type="application/json" id="pretix-shop-analytics-order">'
-        f'{escape(json.dumps(payload))}'
-        '</script>'
-    )
+    return json_script(payload, element_id='pretix-shop-analytics-order')
 
 
 # --- Server-side anonymous events --------------------------------------------
@@ -171,31 +158,3 @@ def nav_organizer_link(sender, request=None, **kwargs):
             'organizer': request.organizer.slug,
         }),
     }]
-
-# --- Adjust CSP headers -----------------------------------------------------
-
-@receiver(process_response, dispatch_uid="pretix_umami_process_response")
-def extend_csp(sender, request, response, **kwargs):
-
-    if not request or not hasattr(request, "organizer"):
-        return response
-    s = _settings(request.organizer)
-    if not s:
-        return response
-
-    script_url = s.get("shop_analytics_script_url")
-    if not script_url:
-        return response
-
-    parsed = urlparse(script_url)
-    origin = f"{parsed.scheme}://{parsed.netloc}"
-
-    csp = response.get("Content-Security-Policy", "")
-    for directive in ("script-src", "connect-src"):
-        if directive in csp:
-            csp = csp.replace(directive, f"{directive} {origin}", 1)
-        else:
-            csp = f"{csp}; {directive} {origin}" if csp else f"{directive} {origin}"
-    response["Content-Security-Policy"] = csp
-
-    return response
