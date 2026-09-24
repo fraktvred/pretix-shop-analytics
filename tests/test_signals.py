@@ -48,6 +48,7 @@ def test_inject_head_enabled_emits_three_scripts(configured_organizer):
     # bootstrap.js comes from staticfiles, not from a plugin view
     assert 'pretix_shop_analytics/bootstrap.js' in result
     assert 'data-performance' not in result
+    assert 'data-exclude-hash="true"' in result
 
 
 def test_inject_head_performance_enabled_sets_attribute(configured_organizer):

@@ -54,7 +54,11 @@
         return path + (search ? '?' + search : '') + hash;
     }
 
+    // Returning false makes umami drop the payload. Automated browsers
+    // (headless crawlers that run JS) set navigator.webdriver; dropping them here
+    // covers umami's autotracked pageviews as well as the dispatcher's events.
     window.pretixShopAnalyticsBeforeSend = function (type, payload) {
+        if (navigator.webdriver) return false;
         try {
             if (payload && typeof payload === 'object') {
                 if (payload.url) payload.url = sanitizeUrl(payload.url);

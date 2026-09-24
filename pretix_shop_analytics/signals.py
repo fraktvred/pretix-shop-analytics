@@ -71,11 +71,13 @@ def inject_head(sender, request=None, **kwargs):
     #     parser-blocking script executes ahead of every deferred one.
     # Because umami executes after bootstrap.js, bootstrap.js waits for
     # `window.umami` before emitting its own init-time events.
+    # data-exclude-hash: pretix jumps to in-page anchors (e.g. `#invoice-details`
+    # during checkout); without it umami records each as a separate page.
     return mark_safe(
         f'<script defer src="{bootstrap_url}"></script>'
         f'<script src="{dispatcher_url}?v={short_hash(body)}"></script>'
         f'<script defer src="{escape(script_url)}" data-website-id="{escape(site_id)}"'
-        f' data-before-send="pretixShopAnalyticsBeforeSend"{performance_attr}></script>'
+        f' data-before-send="pretixShopAnalyticsBeforeSend" data-exclude-hash="true"{performance_attr}></script>'
     )
 
 
