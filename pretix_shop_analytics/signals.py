@@ -11,6 +11,7 @@ from django.utils.translation import gettext_lazy as _
 from pretix.base.middleware import add_to_response_csp_via_request
 from pretix.base.signals import order_canceled, order_paid
 from pretix.control.signals import nav_organizer
+from pretix.multidomain.urlreverse import eventreverse_absolute
 from pretix.presale.signals import global_html_head, order_info_top
 
 from .tasks import send_analytics_event
@@ -52,7 +53,11 @@ def inject_head(sender, request=None, **kwargs):
         'script-src': [origin],
         'connect-src': [origin],
     })
-    dispatcher_url = reverse(
+    # On custom (organizer/event) domains pretix swaps in a urlconf that does not
+    # contain plugin `urlpatterns`, so reverse against the main domain and emit
+    # an absolute URL. SITE_URL is already allowed in pretix's script-src CSP.
+    dispatcher_url = eventreverse_absolute(
+        False,
         'plugins:pretix_shop_analytics:dispatcher',
         kwargs={'organizer': request.organizer.slug},
     )

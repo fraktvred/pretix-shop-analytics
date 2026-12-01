@@ -51,6 +51,24 @@ def test_inject_head_enabled_emits_three_scripts(configured_organizer):
     assert 'data-exclude-hash="true"' in result
 
 
+def test_inject_head_on_custom_domain(configured_organizer, settings):
+    # Custom organizer/event domains use a urlconf without plugin `urlpatterns`.
+    from django.urls import set_urlconf
+
+    from pretix_shop_analytics.signals import inject_head
+    settings.SITE_URL = 'https://pretix.example.com'
+    for urlconf in ('pretix.multidomain.organizer_domain_urlconf',
+                    'pretix.multidomain.event_domain_urlconf'):
+        set_urlconf(urlconf)
+        try:
+            result = inject_head(sender=None, request=make_request(configured_organizer))
+        finally:
+            set_urlconf(None)
+        slug = configured_organizer.slug
+        assert f'https://pretix.example.com/{slug}/shop-analytics/dispatcher.js' in result
+        assert 'pretix_shop_analytics/bootstrap.js' in result
+
+
 def test_inject_head_performance_enabled_sets_attribute(configured_organizer):
     from pretix_shop_analytics.signals import inject_head
     configured_organizer.settings.set('shop_analytics_performance_enabled', True)
